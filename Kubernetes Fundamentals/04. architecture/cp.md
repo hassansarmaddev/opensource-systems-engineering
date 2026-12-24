@@ -58,7 +58,24 @@ When you inspect `/etc/kubernetes/manifests/kube-apiserver.yaml`, look at `spec.
 
 ---
 
-## 3. Core Responsibilities of `kube-apiserver`
+## 3. End-to-End: One Workload from Request to Worker Response
+
+Use the [control-plane and worker interaction map](./kubernetes-control-plane-architecture.svg) as the visual index for this sequence. It connects the files on disk to the requests each component makes; it is not a complete map of every Kubernetes subsystem.
+
+1. **Client submits desired state.** `kubectl` reads its kubeconfig (on this control plane, `/etc/kubernetes/admin.conf`) and sends an HTTPS request to `kube-apiserver:6443`, for example `POST /apis/apps/v1/namespaces/<ns>/deployments`. Creating a Pod directly uses `POST /api/v1/namespaces/<ns>/pods`.
+2. **API server authorizes and persists.** The API server authenticates the client, authorizes the request, runs admission and validation, then stores accepted state in etcd. This host's active API server manifest uses `https://127.0.0.1:2379` and the etcd CA plus `/etc/kubernetes/pki/apiserver-etcd-client.crt` and `.key` for mTLS. Rejected requests are not persisted and do not proceed to scheduling.
+3. **Controllers create the requested children.** For a Deployment, `kube-controller-manager` watches objects through the API using `/etc/kubernetes/controller-manager.conf`, then creates or updates a ReplicaSet; the ReplicaSet controller creates Pod objects through the API. A directly submitted Pod skips this Deployment/ReplicaSet chain. The controller manager does not connect to etcd directly.
+4. **Scheduler selects a node.** `kube-scheduler` uses `/etc/kubernetes/scheduler.conf` to watch unscheduled Pods and Node state through the API. It filters for constraints such as allocatable resources, selectors/affinity, taints, and volume requirements, scores feasible Nodes, then submits a Binding (the Pod's `binding` subresource). The API server records `spec.nodeName`. The scheduler does not start containers.
+5. **Assigned worker realizes the Pod.** The selected node's kubelet watches the API for Pods assigned to its Node and confirms the assignment. It resolves required configuration, Secrets, volumes, and image pull credentials, then asks the container runtime over CRI to pull the image, create the Pod sandbox, and start containers. The configured CNI plugin sets up Pod networking. Local image, mount, runtime, or probe failures can still prevent the Pod from becoming Ready even after successful scheduling.
+6. **Worker reports back through the API.** The kubelet updates Pod status and renews the Node Lease in `kube-node-lease`; these are API requests to `kube-apiserver`, not direct etcd writes. The API server persists accepted status in etcd and serves watch events. Controllers react to readiness/failure (for example, updating EndpointSlices or replacing a failed replica); the Node controller reacts to missing heartbeats.
+
+In this host's active kubeconfigs, the scheduler and controller manager use `https://192.168.15.10:6443`; the API server's etcd endpoint is loopback `https://127.0.0.1:2379`. The worker-side config paths in the SVG show the typical kubeadm layout; the actual worker's configuration can vary by installation.
+
+The reverse API-server-to-worker path is separate from Pod startup: `kubectl logs`, `exec`, and `port-forward` require the API server to reach kubelet `:10250` using its kubelet client certificate, either directly or through optional Konnectivity. Pod-to-Pod and Service traffic uses the cluster network (CNI and, where deployed, kube-proxy or an equivalent), not etcd.
+
+---
+
+## 4. Core Responsibilities of `kube-apiserver`
 
 1. **Primary Cluster Hub:** Serves as the single front door for all external user commands (`kubectl`) and internal control-plane/node communication (`kube-scheduler`, `kube-controller-manager`, `kubelet`).
 2. **Request Processing & Validation:** Authenticates requests (mTLS/tokens), checks permissions (RBAC), runs admission controllers, and validates object schemas (Pods, Services, Deployments).
@@ -66,7 +83,7 @@ When you inspect `/etc/kubernetes/manifests/kube-apiserver.yaml`, look at `spec.
 
 ---
 
-## 4. The Konnectivity Service (Introduced Beta in Kubernetes v1.18)
+## 5. The Konnectivity Service (Introduced Beta in Kubernetes v1.18)
 
 ### The Network Problem It Solves
 * **Standard Traffic (`Worker -> Control Plane`):** `kubelet` initiates outbound HTTPS connections to `kube-apiserver` on port `6443`.
@@ -90,7 +107,7 @@ When you inspect `/etc/kubernetes/manifests/kube-apiserver.yaml`, look at `spec.
 
 ---
 
-## 5. Live Inspection Commands on `k8s-cp`
+## 6. Live Inspection Commands on `k8s-cp`
 
 Run these commands directly on `k8s-cp` to inspect the manifest, flags, running container, logs, and active network sockets:
 

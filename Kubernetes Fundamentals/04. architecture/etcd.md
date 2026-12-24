@@ -72,7 +72,7 @@ When you inspect `/etc/kubernetes/manifests/etcd.yaml`, look at `spec.containers
 ## 3. Core Responsibilities & Role in Other Components
 
 1. **Cluster State Persistence:** Stores all Kubernetes API objects as key-value pairs (serialized in Protobuf or JSON) under `/registry/<resource>/<namespace>/<name>`.
-2. **Watch / Event Streaming (`MVCC`):** `etcd` maintains Multi-Version Concurrency Control (revisions). When `kube-apiserver` writes a change (e.g., a new Pod), `etcd` emits a watch event so `kube-scheduler`, `kube-controller-manager`, and `kubelet` react in milliseconds without polling.
+2. **Watch / Event Streaming (`MVCC`):** `etcd` maintains Multi-Version Concurrency Control (revisions) and its watch API. `kube-apiserver` consumes storage changes and serves Kubernetes watch streams to `kube-scheduler`, `kube-controller-manager`, and `kubelet`. Those components watch the API server; they do **not** subscribe to etcd directly.
 3. **Leader Election Storage:** Holds Kubernetes `Lease` objects (under `/registry/leases/kube-system/`) so HA instances of `kube-scheduler` and `kube-controller-manager` know which instance is the active leader.
 4. **Raft Consensus & Quorum (HA):** Ensures strong consistency across odd-numbered clusters (3, 5, 7 nodes). A majority (`(N/2) + 1`) must agree to commit a write.
 5. **Security Boundary:** `etcd` has its **own separate CA** (`/etc/kubernetes/pki/etcd/ca.crt`), isolated from the main cluster CA (`/etc/kubernetes/pki/ca.crt`).
