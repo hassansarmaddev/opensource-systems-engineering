@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1800" viewBox="0 0 1800 1800" role="img" aria-labelledby="title desc">
+  <title id="title">Inside kube-controller-manager — reconciliation architecture</title>
+  <desc id="desc">A Kubernetes controller manager diagram showing static Pod placement, API watches and updates, leader election, reconciliation loops, certificate and service account signing roles, and worker node outcomes.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path d="M1 1L11 6L1 11Z" fill="#68a7ff"/></marker>
+    <marker id="arrowGreen" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path d="M1 1L11 6L1 11Z" fill="#54d6a0"/></marker>
+    <marker id="arrowAmber" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path d="M1 1L11 6L1 11Z" fill="#ffbf69"/></marker>
+    <style>
+      text{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;fill:#e8eef8}.title{font-size:48px;font-weight:800;letter-spacing:-1px}
+      .sub{font-size:21px;fill:#a9bad1}.h{font-size:25px;font-weight:750}.sh{font-size:19px;font-weight:750}.body{font-size:17px;fill:#c7d4e6}
+      .small{font-size:15px;fill:#a9bad1}.tiny{font-size:13px;fill:#a9bad1}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px;fill:#d7e6ff}
+      .panel{fill:#111d2d;stroke:#2a3d56;stroke-width:2}.panel2{fill:#15243a;stroke:#334b69;stroke-width:2}.node{fill:#172a41;stroke:#47709a;stroke-width:2}
+      .green{fill:#15362f;stroke:#348c70;stroke-width:2}.amber{fill:#382d1c;stroke:#9c7435;stroke-width:2}.red{fill:#3a2229;stroke:#9e4c5a;stroke-width:2}
+      .line{fill:none;stroke:#68a7ff;stroke-width:3;marker-end:url(#arrow)}.lineG{fill:none;stroke:#54d6a0;stroke-width:3;marker-end:url(#arrowGreen)}
+      .lineA{fill:none;stroke:#ffbf69;stroke-width:3;marker-end:url(#arrowAmber)}.dash{stroke-dasharray:9 8}.tag{fill:#1d3855}.tagtext{font-size:14px;fill:#b8d7ff;font-weight:700}
+    </style>
+  </defs>
+  <rect width="1800" height="1800" fill="#09121e"/><circle cx="1580" cy="140" r="220" fill="#12253b" opacity=".42"/>
+  <text x="80" y="95" class="title">INSIDE kube-controller-manager</text>
+  <text x="82" y="137" class="sub">A bundle of control loops that continually reconcile observed API state toward desired state.</text>
+  <rect x="80" y="165" width="1640" height="56" rx="14" class="amber"/>
+  <text x="108" y="200" class="sh">MENTAL MODEL</text>
+  <text x="285" y="200" class="body">Watch objects through kube-apiserver → compare desired and actual state → write corrective changes.</text>
+
+  <rect x="80" y="250" width="1640" height="430" rx="24" class="panel"/>
+  <text x="112" y="295" class="h">01 / PLACEMENT, IDENTITY &amp; LEADERSHIP</text>
+  <rect x="112" y="340" width="370" height="290" rx="18" class="panel2"/>
+  <text x="140" y="380" class="sh">HOST: k8s-cp</text>
+  <rect x="140" y="406" width="314" height="66" rx="12" class="node"/>
+  <text x="158" y="434" class="mono">manifests/kube-controller-manager.yaml</text>
+  <text x="158" y="458" class="small">kubelet manages static Pod</text>
+  <path d="M297 474V498" class="line"/>
+  <rect x="140" y="506" width="314" height="82" rx="14" class="green"/>
+  <text x="162" y="540" class="sh">controller manager</text>
+  <text x="162" y="568" class="body">containerd • host network</text>
+  <text x="140" y="614" class="mono">controller-manager.conf → :6443</text>
+
+  <rect x="545" y="340" width="525" height="290" rx="20" class="green"/>
+  <text x="578" y="382" class="h">Controller manager</text>
+  <rect x="578" y="410" width="459" height="78" rx="13" class="panel2"/>
+  <text x="600" y="442" class="mono">system:kube-controller-manager</text>
+  <text x="600" y="470" class="small">client identity; API authorization via RBAC</text>
+  <rect x="578" y="506" width="220" height="88" rx="13" class="amber"/>
+  <text x="600" y="539" class="sh">Leader election</text>
+  <text x="600" y="568" class="small">Lease in kube-system</text>
+  <rect x="817" y="506" width="220" height="88" rx="13" class="node"/>
+  <text x="839" y="539" class="sh">HTTPS endpoint</text>
+  <text x="839" y="568" class="mono">localhost :10257</text>
+
+  <rect x="1165" y="350" width="480" height="100" rx="16" class="node"/>
+  <text x="1195" y="390" class="sh">kube-apiserver :6443</text>
+  <text x="1195" y="420" class="body">watches + authenticated API writes</text>
+  <path d="M1070 425H1155" class="line"/>
+  <path d="M1165 434H1080" class="lineG"/>
+  <rect x="1165" y="490" width="480" height="110" rx="16" class="amber"/>
+  <text x="1195" y="530" class="sh">etcd :2379</text>
+  <text x="1195" y="560" class="body">not a controller-manager connection</text>
+  <text x="1195" y="585" class="small">API server is the only direct etcd client</text>
+  <path d="M1405 450V480" class="lineA dash"/>
+  <rect x="112" y="642" width="1533" height="24" rx="8" class="tag"/>
+  <text x="130" y="660" class="tagtext">HA: replicas may run, but the Lease holder performs active reconciliation; leader election coordinates failover.</text>
+
+  <rect x="80" y="710" width="1640" height="535" rx="24" class="panel"/>
+  <text x="112" y="755" class="h">02 / THE RECONCILIATION LOOP &amp; EXAMPLE CONTROLLERS</text>
+  <rect x="120" y="815" width="300" height="120" rx="16" class="node"/>
+  <text x="148" y="854" class="sh">1. Observe</text>
+  <text x="148" y="884" class="body">Watch current API objects</text>
+  <text x="148" y="912" class="small">Events + informer caches</text>
+  <path d="M420 875H462" class="line"/>
+  <rect x="467" y="815" width="300" height="120" rx="16" class="panel2"/>
+  <text x="495" y="854" class="sh">2. Compare</text>
+  <text x="495" y="884" class="body">Desired spec vs actual</text>
+  <text x="495" y="912" class="small">Find the state gap</text>
+  <path d="M767 875H809" class="line"/>
+  <rect x="814" y="815" width="300" height="120" rx="16" class="green"/>
+  <text x="842" y="854" class="sh">3. Act</text>
+  <text x="842" y="884" class="body">Create / update / delete</text>
+  <text x="842" y="912" class="small">through kube-apiserver</text>
+  <path d="M1114 875H1156" class="lineG"/>
+  <rect x="1161" y="815" width="465" height="120" rx="16" class="amber"/>
+  <text x="1189" y="854" class="sh">4. Repeat</text>
+  <text x="1189" y="884" class="body">New watch events trigger another pass</text>
+  <text x="1189" y="912" class="small">Idempotent loop; not a one-shot job</text>
+  <path d="M1393 935V970H270V943" class="lineA dash"/>
+  <rect x="120" y="990" width="350" height="170" rx="16" class="panel2"/>
+  <text x="148" y="1030" class="sh">Workload controllers</text>
+  <text x="148" y="1062" class="body">Deployment → ReplicaSet</text>
+  <text x="148" y="1092" class="body">ReplicaSet → Pods</text>
+  <text x="148" y="1125" class="small">Jobs / CronJobs → batch Pods</text>
+  <rect x="495" y="990" width="350" height="170" rx="16" class="panel2"/>
+  <text x="523" y="1030" class="sh">Node + networking objects</text>
+  <text x="523" y="1062" class="body">Node health / taints / eviction</text>
+  <text x="523" y="1092" class="body">Service → EndpointSlices</text>
+  <text x="523" y="1125" class="small">kube-proxy consumes endpoints</text>
+  <rect x="870" y="990" width="350" height="170" rx="16" class="amber"/>
+  <text x="898" y="1030" class="sh">Identity / lifecycle</text>
+  <text x="898" y="1062" class="body">ServiceAccounts + tokens</text>
+  <text x="898" y="1092" class="body">CSR approval / signing</text>
+  <text x="898" y="1125" class="small">Namespace / garbage collection</text>
+  <rect x="1245" y="990" width="381" height="170" rx="16" class="green"/>
+  <text x="1273" y="1030" class="sh">Effect on workers</text>
+  <text x="1273" y="1062" class="body">Desired Pods stored in API</text>
+  <text x="1273" y="1092" class="body">kubelet observes assigned work</text>
+  <text x="1273" y="1125" class="small">Controller does not run containers</text>
+  <rect x="120" y="1180" width="1506" height="42" rx="11" class="tag"/>
+  <text x="144" y="1208" class="tagtext">Controllers change API objects, not etcd directly; actual Pod placement is assigned by kube-scheduler.</text>
+
+  <rect x="80" y="1275" width="790" height="385" rx="24" class="panel"/>
+  <text x="112" y="1320" class="h">03 / SIGNING KEYS &amp; NODE BOOTSTRAP</text>
+  <rect x="112" y="1355" width="350" height="125" rx="15" class="amber"/>
+  <text x="138" y="1393" class="sh">Cluster CA key</text>
+  <text x="138" y="1423" class="mono">ca.crt + ca.key</text>
+  <text x="138" y="1453" class="small">CSR signing controller</text>
+  <rect x="490" y="1355" width="345" height="125" rx="15" class="panel2"/>
+  <text x="516" y="1393" class="sh">Worker TLS bootstrap</text>
+  <text x="516" y="1423" class="body">CSR → approval/signing</text>
+  <text x="516" y="1453" class="small">kubelet obtains client cert</text>
+  <path d="M462 1418H482" class="lineG"/>
+  <rect x="112" y="1500" width="350" height="112" rx="15" class="green"/>
+  <text x="138" y="1538" class="sh">ServiceAccount signing</text>
+  <text x="138" y="1568" class="mono">sa.key → JWT tokens</text>
+  <text x="138" y="1597" class="small">API server verifies with sa.pub</text>
+  <rect x="490" y="1500" width="345" height="112" rx="15" class="node"/>
+  <text x="516" y="1538" class="sh">Security boundary</text>
+  <text x="516" y="1568" class="body">Protect private keys</text>
+  <text x="516" y="1597" class="small">mounted in control-plane Pod</text>
+
+  <rect x="910" y="1275" width="810" height="385" rx="24" class="panel"/>
+  <text x="942" y="1320" class="h">04 / OPERATIONAL SIGNALS</text>
+  <rect x="942" y="1355" width="350" height="105" rx="15" class="node"/>
+  <text x="968" y="1393" class="sh">Health / readiness</text>
+  <text x="968" y="1423" class="mono">https://127.0.0.1:10257/readyz</text>
+  <rect x="1320" y="1355" width="355" height="105" rx="15" class="amber"/>
+  <text x="1346" y="1393" class="sh">Active leader</text>
+  <text x="1346" y="1423" class="mono">Lease: kube-controller-manager</text>
+  <rect x="942" y="1480" width="733" height="132" rx="15" class="red"/>
+  <text x="968" y="1518" class="sh">If reconciliation stalls</text>
+  <text x="968" y="1548" class="body">Check API connectivity, leader Lease, controller logs, RBAC, and pending CSRs.</text>
+  <text x="968" y="1578" class="small">A controller-manager health endpoint is localhost-only by default in kubeadm.</text>
+  <text x="112" y="1710" class="tiny">Reference: kubeadm static Pod • API :6443 • health/metrics :10257 • Lease: kube-system</text>
+</svg>

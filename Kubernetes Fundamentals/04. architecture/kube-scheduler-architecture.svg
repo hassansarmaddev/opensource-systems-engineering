@@ -1,0 +1,206 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="2400" viewBox="0 0 1800 2400" role="img" aria-labelledby="title desc">
+  <title id="title">Inside kube-scheduler — architecture and scheduling flow</title>
+  <desc id="desc">A Kubernetes control-plane architecture diagram showing kube-scheduler as a static pod on k8s-cp, its secure connection to kube-apiserver, its scheduling framework, decision cycle, binding, configuration, and troubleshooting boundaries.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
+      <path d="M1 1L11 6L1 11Z" fill="#68a7ff"/>
+    </marker>
+    <marker id="arrowGreen" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
+      <path d="M1 1L11 6L1 11Z" fill="#54d6a0"/>
+    </marker>
+    <marker id="arrowAmber" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
+      <path d="M1 1L11 6L1 11Z" fill="#ffbf69"/>
+    </marker>
+    <style>
+      text { font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; fill: #e8eef8; }
+      .title { font-size: 52px; font-weight: 800; letter-spacing: -1px; }
+      .sub { font-size: 22px; fill: #a9bad1; }
+      .h { font-size: 25px; font-weight: 750; }
+      .sh { font-size: 19px; font-weight: 750; }
+      .body { font-size: 17px; fill: #c7d4e6; }
+      .small { font-size: 15px; fill: #a9bad1; }
+      .tiny { font-size: 13px; fill: #a9bad1; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 15px; fill: #d7e6ff; }
+      .panel { fill: #111d2d; stroke: #2a3d56; stroke-width: 2; }
+      .panel2 { fill: #15243a; stroke: #334b69; stroke-width: 2; }
+      .node { fill: #172a41; stroke: #47709a; stroke-width: 2; }
+      .green { fill: #15362f; stroke: #348c70; stroke-width: 2; }
+      .amber { fill: #382d1c; stroke: #9c7435; stroke-width: 2; }
+      .red { fill: #3a2229; stroke: #9e4c5a; stroke-width: 2; }
+      .line { fill: none; stroke: #68a7ff; stroke-width: 3; marker-end: url(#arrow); }
+      .lineG { fill: none; stroke: #54d6a0; stroke-width: 3; marker-end: url(#arrowGreen); }
+      .lineA { fill: none; stroke: #ffbf69; stroke-width: 3; marker-end: url(#arrowAmber); }
+      .dash { stroke-dasharray: 9 8; }
+      .tag { fill: #1d3855; }
+      .tagtext { font-size: 14px; fill: #b8d7ff; font-weight: 700; }
+    </style>
+  </defs>
+  <rect width="1800" height="2400" fill="#09121e"/>
+  <circle cx="1580" cy="145" r="220" fill="#12253b" opacity=".42"/>
+  <circle cx="100" cy="2070" r="230" fill="#10263a" opacity=".32"/>
+  <text x="80" y="100" class="title">INSIDE kube-scheduler</text>
+  <text x="82" y="142" class="sub">From an unassigned Pod to a node decision — the scheduler is a control-plane client, not the container runner.</text>
+  <rect x="80" y="170" width="1640" height="56" rx="14" class="amber"/>
+  <text x="108" y="205" class="sh" fill="#ffd38d">MENTAL MODEL</text>
+  <text x="300" y="205" class="body">Observe cluster state through kube-apiserver → choose a node → write a Binding. kubelet does the starting.</text>
+  <!-- Cluster architecture -->
+  <rect x="80" y="260" width="1640" height="575" rx="24" class="panel"/>
+  <text x="112" y="305" class="h">01 / CONTROL-PLANE PLACEMENT &amp; WIRES</text>
+  <text x="112" y="337" class="small">On k8s-cp, kubelet watches the manifest and launches the scheduler as a static Pod.</text>
+  <rect x="118" y="380" width="410" height="390" rx="18" class="panel2"/>
+  <text x="146" y="420" class="sh">HOST: k8s-cp</text>
+  <rect x="148" y="446" width="350" height="66" rx="12" class="node"/>
+  <text x="170" y="474" class="mono">/etc/kubernetes/manifests/</text>
+  <text x="170" y="496" class="mono">kube-scheduler.yaml</text>
+  <path d="M323 514V550" class="line"/>
+  <rect x="148" y="557" width="350" height="104" rx="14" class="green"/>
+  <text x="170" y="588" class="sh">kubelet → static Pod</text>
+  <text x="170" y="615" class="body">containerd runs</text>
+  <text x="170" y="640" class="mono">registry.k8s.io/kube-scheduler:v1.x.x</text>
+  <rect x="148" y="680" width="350" height="66" rx="12" class="node"/>
+  <text x="170" y="708" class="mono">hostNetwork: true</text>
+  <text x="170" y="730" class="small">Shares host network namespace</text>
+  <rect x="685" y="380" width="470" height="390" rx="20" class="green"/>
+  <text x="720" y="422" class="h">kube-scheduler</text>
+  <rect x="720" y="448" width="400" height="82" rx="12" class="panel2"/>
+  <text x="742" y="480" class="mono">--kubeconfig=/etc/kubernetes/scheduler.conf</text>
+  <text x="742" y="508" class="small">Client identity: system:kube-scheduler</text>
+  <rect x="720" y="548" width="400" height="82" rx="12" class="panel2"/>
+  <text x="742" y="579" class="mono">--config=/etc/kubernetes/scheduler-config.yaml</text>
+  <text x="742" y="607" class="small">Profiles, plugins, leader election (if configured)</text>
+  <rect x="720" y="650" width="190" height="86" rx="12" class="amber"/>
+  <text x="738" y="681" class="mono">HTTPS :10259</text>
+  <text x="738" y="707" class="small">127.0.0.1 only</text>
+  <rect x="930" y="650" width="190" height="86" rx="12" class="panel2"/>
+  <text x="948" y="681" class="mono">No etcd client</text>
+  <text x="948" y="707" class="small">No private state DB</text>
+  <rect x="1320" y="410" width="350" height="154" rx="18" class="node"/>
+  <text x="1350" y="450" class="h">kube-apiserver</text>
+  <text x="1350" y="480" class="mono">HTTPS :6443</text>
+  <text x="1350" y="510" class="body">mTLS + RBAC</text>
+  <text x="1350" y="538" class="small">Reads / watches / creates Binding</text>
+  <rect x="1365" y="648" width="260" height="92" rx="16" class="panel2"/>
+  <text x="1436" y="685" class="sh">etcd</text>
+  <text x="1390" y="713" class="small">API server's backing store</text>
+  <path d="M1155 490H1310" class="line"/>
+  <text x="1170" y="470" class="tiny">watch + API calls</text>
+  <path d="M1320 520H1160" class="lineG"/>
+  <text x="1173" y="548" class="tiny">Binding write</text>
+  <path d="M1490 566V635" class="line dash"/>
+  <text x="1510" y="608" class="tiny">API server only</text>
+  <path d="M1120 692H1308" class="lineA dash"/>
+  <text x="1160" y="720" class="tiny">endpoint stays local</text>
+  <rect x="113" y="786" width="1555" height="30" rx="10" class="tag"/>
+  <text x="135" y="807" class="tagtext">Trust path: scheduler.conf client cert → API server client-CA validation → system:kube-scheduler RBAC (watch Pods, list Nodes, create Bindings)</text>
+  <!-- Scheduling engine -->
+  <rect x="80" y="865" width="1640" height="760" rx="24" class="panel"/>
+  <text x="112" y="910" class="h">02 / INSIDE THE SCHEDULING FRAMEWORK</text>
+  <text x="112" y="942" class="small">Input: Pod with spec.nodeName = ""  •  State is reconstructed from API watches, not live monitoring or scheduler-owned storage.</text>
+  <rect x="115" y="985" width="250" height="105" rx="16" class="node"/>
+  <text x="140" y="1024" class="sh">Scheduling queue</text>
+  <text x="140" y="1054" class="body">Priority + backoff</text>
+  <text x="140" y="1077" class="tiny">Unscheduled Pods</text>
+  <path d="M365 1038H405" class="line"/>
+  <rect x="410" y="985" width="250" height="105" rx="16" class="panel2"/>
+  <text x="435" y="1024" class="sh">PreFilter</text>
+  <text x="435" y="1054" class="body">Precompute constraints</text>
+  <text x="435" y="1077" class="tiny">Pod + cluster context</text>
+  <path d="M660 1038H700" class="line"/>
+  <rect x="705" y="985" width="350" height="105" rx="16" class="node"/>
+  <text x="730" y="1024" class="sh">Filter = feasibility gate</text>
+  <text x="730" y="1054" class="body">Remove nodes that cannot fit</text>
+  <text x="730" y="1077" class="tiny">Only feasible nodes continue</text>
+  <path d="M1055 1038H1095" class="line"/>
+  <rect x="1100" y="985" width="265" height="105" rx="16" class="panel2"/>
+  <text x="1125" y="1024" class="sh">PreScore → Score</text>
+  <text x="1125" y="1054" class="body">Rank feasible nodes</text>
+  <text x="1125" y="1077" class="tiny">Normalize + weighted score</text>
+  <path d="M1365 1038H1405" class="line"/>
+  <rect x="1410" y="985" width="265" height="105" rx="16" class="green"/>
+  <text x="1435" y="1024" class="sh">Reserve → Permit</text>
+  <text x="1435" y="1054" class="body">→ PreBind checks</text>
+  <text x="1435" y="1077" class="tiny">Optimistic reservation</text>
+  <rect x="705" y="1125" width="350" height="75" rx="15" class="red"/>
+  <text x="730" y="1158" class="sh">Zero feasible nodes?</text>
+  <text x="730" y="1184" class="body">PostFilter may preempt lower priority Pods</text>
+  <path d="M880 1090V1118" class="lineA"/>
+  <path d="M705 1162H560V1045H665" class="lineA dash"/>
+  <text x="474" y="1190" class="tiny">No fit: stay Pending; retry after cluster changes</text>
+  <rect x="1410" y="1125" width="265" height="75" rx="15" class="green"/>
+  <text x="1435" y="1158" class="sh">Bind</text>
+  <text x="1435" y="1184" class="mono">POST .../pods/&lt;pod&gt;/binding</text>
+  <path d="M1542 1090V1118" class="lineG"/>
+  <rect x="115" y="1240" width="980" height="175" rx="18" class="panel2"/>
+  <text x="145" y="1280" class="sh">FILTER: examples that eliminate a node</text>
+  <rect x="145" y="1301" width="192" height="38" rx="10" class="tag"/><text x="162" y="1326" class="tagtext">NodeResourcesFit</text>
+  <rect x="350" y="1301" width="190" height="38" rx="10" class="tag"/><text x="367" y="1326" class="tagtext">NodeAffinity</text>
+  <rect x="553" y="1301" width="218" height="38" rx="10" class="tag"/><text x="570" y="1326" class="tagtext">TaintToleration</text>
+  <rect x="784" y="1301" width="270" height="38" rx="10" class="tag"/><text x="801" y="1326" class="tagtext">VolumeBinding / topology</text>
+  <text x="145" y="1380" class="body">CPU/memory requests, selectors, taints, PVC/volume fit, port conflicts, spread constraints.</text>
+  <text x="145" y="1403" class="small">Example: allocatable − sum(existing Pod requests) must cover this Pod's requests; not measured CPU usage.</text>
+  <rect x="1120" y="1240" width="555" height="175" rx="18" class="panel2"/>
+  <text x="1150" y="1280" class="sh">SCORE: choose among survivors</text>
+  <text x="1150" y="1317" class="body">Resource balance • image locality</text>
+  <text x="1150" y="1347" class="body">Affinity / anti-affinity • topology spread</text>
+  <text x="1150" y="1380" class="small">Plugin weights affect rank; highest score wins.</text>
+  <rect x="115" y="1450" width="1560" height="130" rx="18" class="green"/>
+  <text x="145" y="1490" class="sh">After Bind: the handoff is complete</text>
+  <text x="145" y="1522" class="body">API server records spec.nodeName → kubelet on that node observes the assigned Pod → kubelet starts its containers.</text>
+  <text x="145" y="1555" class="small">Scheduler decides and binds; it does not pull images, launch containers, or supervise the workload.</text>
+  <path d="M1542 1200V1435" class="lineG"/>
+  <!-- Inputs / config and operation -->
+  <rect x="80" y="1655" width="805" height="400" rx="24" class="panel"/>
+  <text x="112" y="1700" class="h">03 / DECISION INPUTS &amp; CONFIG</text>
+  <rect x="112" y="1730" width="356" height="128" rx="15" class="panel2"/>
+  <text x="137" y="1768" class="sh">Observed API objects</text>
+  <text x="137" y="1800" class="body">Nodes: allocatable, labels, taints</text>
+  <text x="137" y="1830" class="body">Pods: requests + placement</text>
+  <text x="137" y="1852" class="small">PV/PVC state; all via API server</text>
+  <rect x="495" y="1730" width="355" height="128" rx="15" class="panel2"/>
+  <text x="520" y="1768" class="sh">scheduler-config.yaml</text>
+  <text x="520" y="1800" class="body">Profiles / schedulerName</text>
+  <text x="520" y="1830" class="body">Enable, disable, weight plugins</text>
+  <text x="520" y="1852" class="small">May be absent in default kubeadm setup</text>
+  <rect x="112" y="1880" width="356" height="128" rx="15" class="amber"/>
+  <text x="137" y="1918" class="sh">Leader election</text>
+  <text x="137" y="1950" class="body">Lease: kube-system/kube-scheduler</text>
+  <text x="137" y="1980" class="small">Only one active scheduler in HA</text>
+  <rect x="495" y="1880" width="355" height="128" rx="15" class="node"/>
+  <text x="520" y="1918" class="sh">Pod-directed choices</text>
+  <text x="520" y="1950" class="body">nodeSelector / affinity / tolerations</text>
+  <text x="520" y="1980" class="small">priorityClassName / schedulerName</text>
+  <rect x="112" y="2018" width="738" height="24" rx="8" class="tag"/>
+  <text x="127" y="2036" class="tagtext">Boundary: ResourceQuota admission happens before scheduling; rejected Pods never enter the queue.</text>
+  <rect x="915" y="1655" width="805" height="400" rx="24" class="panel"/>
+  <text x="947" y="1700" class="h">04 / WHERE TO LOOK WHEN IT BREAKS</text>
+  <rect x="947" y="1730" width="740" height="72" rx="13" class="red"/>
+  <text x="970" y="1760" class="sh">Pod Pending / FailedScheduling event → start with kubectl describe</text>
+  <text x="970" y="1785" class="small">Insufficient CPU → NodeResourcesFit • untolerated taint → TaintToleration</text>
+  <rect x="947" y="1815" width="350" height="90" rx="13" class="panel2"/>
+  <text x="970" y="1847" class="sh">Scheduler not ready?</text>
+  <text x="970" y="1876" class="mono">curl -k 127.0.0.1:10259/readyz</text>
+  <rect x="1335" y="1815" width="352" height="90" rx="13" class="panel2"/>
+  <text x="1358" y="1847" class="sh">No active leader?</text>
+  <text x="1358" y="1876" class="mono">kubectl get lease -n kube-system</text>
+  <rect x="947" y="1920" width="350" height="90" rx="13" class="panel2"/>
+  <text x="970" y="1952" class="sh">Static Pod / container?</text>
+  <text x="970" y="1981" class="mono">crictl ps --name kube-scheduler</text>
+  <rect x="1335" y="1920" width="352" height="90" rx="13" class="panel2"/>
+  <text x="1358" y="1952" class="sh">Logs?</text>
+  <text x="1358" y="1981" class="mono">crictl logs &lt;container-id&gt;</text>
+  <rect x="947" y="2018" width="740" height="24" rx="8" class="tag"/>
+  <text x="962" y="2036" class="tagtext">CRI shows runtime state/logs; it does not show admission, RBAC, quota, or scheduling decisions.</text>
+  <rect x="80" y="2090" width="1640" height="210" rx="24" class="panel"/>
+  <text x="112" y="2135" class="h">THE WHOLE STORY, IN ONE LINE</text>
+  <rect x="112" y="2170" width="235" height="72" rx="14" class="node"/><text x="139" y="2200" class="sh">Unscheduled Pod</text><text x="139" y="2225" class="tiny">spec.nodeName empty</text>
+  <path d="M347 2206H390" class="line"/>
+  <rect x="395" y="2170" width="260" height="72" rx="14" class="panel2"/><text x="422" y="2200" class="sh">Queue + framework</text><text x="422" y="2225" class="tiny">filter → score → reserve</text>
+  <path d="M655 2206H698" class="line"/>
+  <rect x="703" y="2170" width="260" height="72" rx="14" class="green"/><text x="730" y="2200" class="sh">Binding via API</text><text x="730" y="2225" class="tiny">sets spec.nodeName</text>
+  <path d="M963 2206H1006" class="lineG"/>
+  <rect x="1011" y="2170" width="260" height="72" rx="14" class="green"/><text x="1038" y="2200" class="sh">Target kubelet</text><text x="1038" y="2225" class="tiny">starts containers</text>
+  <rect x="1320" y="2163" width="355" height="88" rx="14" class="amber"/>
+  <text x="1342" y="2195" class="sh">No feasible node?</text>
+  <text x="1342" y="2223" class="small">Pending + retry on state changes</text>
+  <text x="112" y="2275" class="tiny">Reference: kube_scheduler_reference.md • kubeadm static Pod • default secure endpoint 10259 • API server 6443</text>
+</svg>

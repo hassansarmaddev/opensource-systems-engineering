@@ -1,0 +1,169 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="2050" viewBox="0 0 2000 2050" role="img" aria-labelledby="title desc">
+  <title id="title">Kubernetes architecture — control plane and worker node</title>
+  <desc id="desc">An end-to-end Kubernetes architecture diagram showing clients, control-plane static Pods, API processing, etcd persistence and Raft, scheduler and controller reconciliation, worker kubelet and runtime, Pod networking, and optional Konnectivity.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path d="M1 1L11 6L1 11Z" fill="#68a7ff"/></marker>
+    <marker id="arrowGreen" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path d="M1 1L11 6L1 11Z" fill="#54d6a0"/></marker>
+    <marker id="arrowAmber" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path d="M1 1L11 6L1 11Z" fill="#ffbf69"/></marker>
+    <style>
+      text{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;fill:#e8eef8}
+      .title{font-size:48px;font-weight:800;letter-spacing:-1px}.sub{font-size:21px;fill:#a9bad1}
+      .h{font-size:25px;font-weight:750}.sh{font-size:19px;font-weight:750}.body{font-size:17px;fill:#c7d4e6}
+      .small{font-size:15px;fill:#a9bad1}.tiny{font-size:13px;fill:#a9bad1}
+      .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px;fill:#d7e6ff}
+      .panel{fill:#111d2d;stroke:#2a3d56;stroke-width:2}.panel2{fill:#15243a;stroke:#334b69;stroke-width:2}
+      .node{fill:#172a41;stroke:#47709a;stroke-width:2}.green{fill:#15362f;stroke:#348c70;stroke-width:2}
+      .amber{fill:#382d1c;stroke:#9c7435;stroke-width:2}.red{fill:#3a2229;stroke:#9e4c5a;stroke-width:2}
+      .line{fill:none;stroke:#68a7ff;stroke-width:3;marker-end:url(#arrow)}
+      .lineG{fill:none;stroke:#54d6a0;stroke-width:3;marker-end:url(#arrowGreen)}
+      .lineA{fill:none;stroke:#ffbf69;stroke-width:3;marker-end:url(#arrowAmber)}
+      .dash{stroke-dasharray:9 8}.tag{fill:#1d3855}.tagtext{font-size:14px;fill:#b8d7ff;font-weight:700}
+    </style>
+  </defs>
+  <rect width="2000" height="2050" fill="#09121e"/>
+  <circle cx="1830" cy="140" r="230" fill="#12253b" opacity=".42"/>
+  <circle cx="140" cy="1860" r="230" fill="#10263a" opacity=".32"/>
+  <text x="80" y="95" class="title">KUBERNETES CONTROL PLANE + WORKER</text>
+  <text x="82" y="137" class="sub">From an API request to durable desired state, control-loop decisions, and a running workload Pod.</text>
+  <rect x="80" y="165" width="1840" height="56" rx="14" class="amber"/>
+  <text x="108" y="200" class="sh">CORE RULE</text>
+  <text x="265" y="200" class="body">API server is the hub; etcd stores state; controllers reconcile; scheduler assigns; kubelet runs Pods.</text>
+
+  <rect x="80" y="250" width="1840" height="900" rx="24" class="panel"/>
+  <text x="112" y="295" class="h">01 / CONTROL PLANE — k8s-cp</text>
+  <text x="112" y="327" class="small">kubeadm static Pods: host kubelet watches /etc/kubernetes/manifests; containerd runs API server, etcd, scheduler, and controller manager.</text>
+
+  <rect x="120" y="375" width="390" height="340" rx="18" class="panel2"/>
+  <text x="150" y="417" class="h">API clients</text>
+  <rect x="150" y="445" width="330" height="92" rx="14" class="node"/>
+  <text x="176" y="483" class="sh">kubectl / automation</text>
+  <text x="176" y="513" class="body">HTTPS :6443 • user identity</text>
+  <rect x="150" y="558" width="330" height="116" rx="14" class="panel2"/>
+  <text x="176" y="596" class="sh">Control-plane + nodes</text>
+  <text x="176" y="626" class="body">scheduler • controllers • kubelet</text>
+  <text x="176" y="654" class="small">all use the API, not etcd</text>
+
+  <rect x="590" y="375" width="660" height="390" rx="20" class="green"/>
+  <text x="625" y="419" class="h">kube-apiserver :6443</text>
+  <text x="625" y="450" class="small">HTTPS REST endpoint • authenticated and authorized requests</text>
+  <rect x="625" y="480" width="270" height="108" rx="14" class="node"/>
+  <text x="649" y="518" class="sh">Authenticate</text>
+  <text x="649" y="548" class="body">TLS client cert / token</text>
+  <text x="649" y="574" class="small">server identity via TLS</text>
+  <rect x="925" y="480" width="290" height="108" rx="14" class="panel2"/>
+  <text x="949" y="518" class="sh">Authorize + admit</text>
+  <text x="949" y="548" class="body">Node / RBAC • policies</text>
+  <text x="949" y="574" class="small">quota, mutation, validation</text>
+  <path d="M895 534H917" class="line"/>
+  <rect x="625" y="612" width="590" height="112" rx="14" class="tag"/>
+  <text x="651" y="650" class="sh">API objects + watch streams</text>
+  <text x="651" y="680" class="body">Persist accepted changes; notify authorized API clients.</text>
+  <text x="651" y="708" class="small">Rejected by admission → no object is persisted.</text>
+  <path d="M510 510H580" class="line"/>
+
+  <rect x="1340" y="375" width="510" height="340" rx="20" class="amber"/>
+  <text x="1375" y="419" class="h">etcd — durable state</text>
+  <text x="1375" y="450" class="small">static Pod • persistent host data at /var/lib/etcd</text>
+  <rect x="1375" y="480" width="440" height="90" rx="14" class="panel2"/>
+  <text x="1401" y="518" class="sh">Client API :2379</text>
+  <text x="1401" y="548" class="body">mTLS • kube-apiserver only</text>
+  <rect x="1375" y="590" width="440" height="90" rx="14" class="node"/>
+  <text x="1401" y="628" class="sh">MVCC + Raft peers :2380</text>
+  <text x="1401" y="658" class="body">WAL / snapshots • HA quorum</text>
+  <path d="M1250 566H1330" class="lineG"/>
+  <text x="1258" y="548" class="tiny">read / write</text>
+  <path d="M1330 632H1260" class="line"/>
+  <text x="1260" y="660" class="tiny">stored state</text>
+
+  <rect x="120" y="805" width="390" height="275" rx="18" class="panel2"/>
+  <text x="150" y="847" class="h">Control-plane host</text>
+  <rect x="150" y="875" width="330" height="82" rx="13" class="node"/>
+  <text x="174" y="911" class="mono">kubelet → static Pods</text>
+  <text x="174" y="939" class="small">containerd runtime • hostNetwork</text>
+  <rect x="150" y="978" width="330" height="74" rx="13" class="amber"/>
+  <text x="174" y="1010" class="mono">/etc/kubernetes/pki</text>
+  <text x="174" y="1036" class="small">cluster CA + etcd-specific CA</text>
+  <text x="150" y="1070" class="tiny">etcd data persists on host disk</text>
+
+  <rect x="590" y="805" width="580" height="275" rx="18" class="node"/>
+  <text x="620" y="847" class="h">kube-scheduler</text>
+  <text x="620" y="879" class="small">API client • leader election via Lease in kube-system</text>
+  <rect x="620" y="908" width="520" height="132" rx="14" class="panel2"/>
+  <text x="646" y="946" class="sh">Unassigned Pod → node decision</text>
+  <text x="646" y="976" class="body">watch → filter feasible Nodes → score → bind</text>
+  <text x="646" y="1006" class="small">writes Binding / spec.nodeName through API server</text>
+  <text x="646" y="1030" class="tiny">It does not start containers or connect to etcd.</text>
+
+  <rect x="1210" y="805" width="640" height="275" rx="18" class="green"/>
+  <text x="1240" y="847" class="h">kube-controller-manager</text>
+  <text x="1240" y="879" class="small">API client • active leader reconciles desired state</text>
+  <rect x="1240" y="908" width="580" height="132" rx="14" class="panel2"/>
+  <text x="1266" y="946" class="sh">Observe → compare → act → repeat</text>
+  <text x="1266" y="976" class="body">Deployment → ReplicaSet → Pods • Node health</text>
+  <text x="1266" y="1006" class="small">Services / EndpointSlices • Jobs • CSR signing</text>
+  <text x="1266" y="1030" class="tiny">Writes object changes through API server; not etcd.</text>
+
+  <path d="M770 765V793" class="line"/>
+  <path d="M990 793V765" class="lineG"/>
+  <path d="M1060 765V785H1530V795" class="line"/>
+  <path d="M1580 795V785H1160V765" class="lineG"/>
+  <rect x="120" y="1100" width="1730" height="32" rx="9" class="tag"/>
+  <text x="142" y="1122" class="tagtext">Only kube-apiserver connects directly to etcd. Components exchange cluster state through authenticated API calls and watches.</text>
+
+  <rect x="80" y="1210" width="1840" height="655" rx="24" class="panel"/>
+  <text x="112" y="1255" class="h">02 / WORKER NODE — WHERE WORKLOAD CONTAINERS RUN</text>
+  <text x="112" y="1287" class="small">The scheduler assigns a Pod; the target node's kubelet observes that assignment and asks the runtime to realize it.</text>
+
+  <rect x="125" y="1340" width="470" height="420" rx="20" class="panel2"/>
+  <text x="157" y="1382" class="h">Worker host</text>
+  <rect x="157" y="1410" width="406" height="110" rx="14" class="node"/>
+  <text x="183" y="1448" class="sh">kubelet</text>
+  <text x="183" y="1478" class="body">watches API • manages Pod lifecycle</text>
+  <text x="183" y="1504" class="small">reports Node status + Lease</text>
+  <rect x="157" y="1540" width="406" height="96" rx="14" class="green"/>
+  <text x="183" y="1578" class="sh">containerd (CRI)</text>
+  <text x="183" y="1608" class="body">pulls image • starts containers</text>
+  <rect x="157" y="1655" width="406" height="76" rx="14" class="amber"/>
+  <text x="183" y="1687" class="sh">CNI plugin</text>
+  <text x="183" y="1715" class="small">sets up Pod network / IP</text>
+  <path d="M360 1520V1532" class="lineG"/>
+  <path d="M360 1636V1647" class="lineA"/>
+
+  <rect x="690" y="1340" width="495" height="420" rx="20" class="green"/>
+  <text x="722" y="1382" class="h">Assigned workload Pod</text>
+  <rect x="722" y="1410" width="431" height="120" rx="14" class="panel2"/>
+  <text x="748" y="1448" class="sh">Pod sandbox</text>
+  <text x="748" y="1478" class="body">network namespace + Pod IP</text>
+  <text x="748" y="1506" class="small">created through CRI / CNI</text>
+  <rect x="722" y="1550" width="431" height="120" rx="14" class="node"/>
+  <text x="748" y="1588" class="sh">Application container(s)</text>
+  <text x="748" y="1618" class="body">run the workload process</text>
+  <text x="748" y="1646" class="small">not run by scheduler or API server</text>
+  <path d="M937 1530V1542" class="line"/>
+  <text x="722" y="1710" class="tiny">kubelet starts only after spec.nodeName is assigned.</text>
+
+  <rect x="1280" y="1340" width="555" height="420" rx="20" class="node"/>
+  <text x="1312" y="1382" class="h">Node networking + services</text>
+  <rect x="1312" y="1410" width="491" height="108" rx="14" class="panel2"/>
+  <text x="1338" y="1448" class="sh">kube-proxy (if deployed)</text>
+  <text x="1338" y="1478" class="body">programs Service traffic rules</text>
+  <text x="1338" y="1504" class="small">some CNIs replace this with eBPF</text>
+  <rect x="1312" y="1540" width="491" height="104" rx="14" class="amber"/>
+  <text x="1338" y="1578" class="sh">kubelet API connections</text>
+  <text x="1338" y="1608" class="body">worker → API :6443 • TLS identity</text>
+  <text x="1338" y="1632" class="small">Node authorization restricts node access</text>
+  <rect x="1312" y="1665" width="491" height="66" rx="13" class="red"/>
+  <text x="1338" y="1707" class="body">Node heartbeat: status + Lease</text>
+
+  <path d="M595 1465H675" class="lineG"/>
+  <text x="602" y="1448" class="tiny">CRI / CNI</text>
+  <path d="M1185 1475H1265" class="line"/>
+  <text x="1186" y="1458" class="tiny">Pod network</text>
+
+  <path d="M1250 735H1890V1570H1810" class="lineA dash"/>
+  <path d="M1810 1600H1868V780H1260V750H1250" class="line"/>
+  <rect x="80" y="1900" width="1840" height="78" rx="18" class="amber"/>
+  <text x="112" y="1933" class="sh">API server ↔ worker paths</text>
+  <text x="112" y="1962" class="body">kubelet initiates API requests / watches on :6443. API-initiated logs, exec, and port-forward use kubelet :10250 or optional Konnectivity tunneling.</text>
+  <text x="112" y="2018" class="tiny">Lifecycle: API admission → etcd persistence → scheduler Binding → kubelet → CRI/CNI Pod startup → status reported through API. Konnectivity is optional.</text>
+</svg>
