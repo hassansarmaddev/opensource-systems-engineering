@@ -22,6 +22,37 @@ In a `kubeadm`-bootstrapped cluster (stacked etcd topology), `etcd` runs as a **
 
 **Key mental model:** `etcd` is the **single source of truth** (the brain's memory) for the entire Kubernetes cluster. It stores every Pod, Service, ConfigMap, Secret, Node, Lease, and RBAC object under the `/registry/` key prefix. **No component other than `kube-apiserver` is allowed to talk to `etcd`.**
 
+### Understanding the Endpoint IP (`https://127.0.0.1:2379`), On-Disk Folder & `hashkv`
+
+Those two things—the **IP/port** and the **folder on disk**—work together:
+
+#### 1. What `https://127.0.0.1:2379` means
+* **`127.0.0.1` (localhost):** This is the loopback address of the control plane VM (`k8s-cp`) itself. It means the database server (`etcd`) is running right on this machine, listening for local connections.
+* **`2379`:** This is the standard client port that `etcd` listens on for API requests (reads/writes from `kube-apiserver`, or status checks from your `etcdctl` command).
+* **`https://`:** Connections are encrypted with mTLS, which is why you have to pass `--cacert`, `--cert`, and `--key`.
+
+Because `etcd` runs as a **static pod** with `hostNetwork: true`, it shares the control plane VM's network directly. When you talk to `https://127.0.0.1:2379`, you are talking directly to the `etcd` process over the VM's network stack.
+
+#### 2. Where everything is actually stored (the folder)
+`etcd` stores all of its data in a regular folder on your control plane VM's filesystem:
+
+```text
+/var/lib/etcd/
+└── member/
+    ├── snap/
+    │   ├── db          <-- The actual bbolt MVCC database (all K8s objects live here)
+    │   └── *.snap      <-- Periodic Raft snapshots
+    └── wal/
+        └── *.wal       <-- Write-Ahead Log (every change is written here first)
+```
+
+Even though `etcd` runs inside a container, its static pod manifest (`/etc/kubernetes/manifests/etcd.yaml`) mounts `/var/lib/etcd` from the host VM directly into the container using a `hostPath` volume. That way, if the `etcd` container restarts or crashes, your cluster data stays safely on the VM's disk.
+
+#### 3. What `HASH` (e.g., `2477695786` from `endpoint hashkv`) means
+That number is a **checksum (fingerprint)** of the entire key-value store stored inside `snap/db` at the current revision.
+* In a single-node lab, it proves `etcd` can read and hash its database cleanly.
+* In a multi-node (HA) cluster with 3 control plane nodes, you run `hashkv` across all 3 endpoints—if all 3 return the exact same hash, you know all three `/var/lib/etcd/member/snap/db` files are completely in sync.
+
 ---
 
 ## 2. Inside `/etc/kubernetes/manifests/etcd.yaml`: Flag & File Wiring
@@ -130,7 +161,11 @@ sudo ETCDCTL_API=3 etcdctl \
   --key=/etc/kubernetes/pki/etcd/server.key \
   member list --write-out=table
 
-# 9. List Kubernetes keys stored in etcd (first 30)
+# 9. Verify database checksum / replica consistency across endpoints
+ETCD_FLAGS="--endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/healthcheck-client.crt --key=/etc/kubernetes/pki/etcd/healthcheck-client.key"
+sudo ETCDCTL_API=3 etcdctl $ETCD_FLAGS endpoint hashkv -w table
+
+# 10. List Kubernetes keys stored in etcd (first 30)
 sudo ETCDCTL_API=3 etcdctl \
   --endpoints=https://127.0.0.1:2379 \
   --cacert=/etc/kubernetes/pki/etcd/ca.crt \
@@ -141,7 +176,7 @@ sudo ETCDCTL_API=3 etcdctl \
 
 ### D. PKI Certificate Expiration Check
 ```bash
-# 10. Check expiration of etcd server & peer certificates
+# 11. Check expiration of etcd server & peer certificates
 sudo openssl x509 -in /etc/kubernetes/pki/etcd/server.crt -noout -subject -dates
 sudo openssl x509 -in /etc/kubernetes/pki/etcd/peer.crt -noout -subject -dates
 sudo openssl x509 -in /etc/kubernetes/pki/apiserver-etcd-client.crt -noout -subject -dates
