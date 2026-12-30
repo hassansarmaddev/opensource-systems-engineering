@@ -4,6 +4,68 @@ A filesystem-first technical reference for **`kube-controller-manager`** on your
 
 ---
 
+## 0. Quick Summary & Exam Cheat Sheet
+
+### The One-Sentence Core
+
+`kube-controller-manager` is a single static-pod binary bundling ~30+ infinite reconciliation loops that watch `kube-apiserver` (never `etcd` directly) and continuously drive the cluster's actual state toward desired state.
+
+### Pointers to Keep in Your Head
+
+1. **Where it lives**
+   * Static Pod manifest: `/etc/kubernetes/manifests/kube-controller-manager.yaml`
+   * Runs with `hostNetwork: true` → shares the node's network namespace
+   * Host volume mounts: `/etc/kubernetes/pki` and `/etc/kubernetes/controller-manager.conf`
+   * Logs: `/var/log/pods/kube-system_kube-controller-manager-k8s-cp_*/kube-controller-manager/0.log`
+
+2. **Port to memorize**
+   * **`10257`** = HTTPS health/metrics endpoint (`--secure-port=10257`, `--bind-address=127.0.0.1`)
+
+3. **The golden rule**
+   * Client of `kube-apiserver` (`system:kube-controller-manager` in `/etc/kubernetes/controller-manager.conf`).
+   * Never touches `etcd` directly.
+
+4. **The reconciliation loop**
+   * **Observe** (Watch via API server) → **Compare** (`status` vs `spec`) → **Act** (create/update/delete via API server).
+
+5. **PKI signing keys (exam favorite!)**
+   * Holds the cluster CA private key (`--cluster-signing-key-file=/etc/kubernetes/pki/ca.key`) to sign `kubelet` CSRs during `kubeadm join` & rotation.
+   * Holds `--service-account-private-key-file=/etc/kubernetes/pki/sa.key` to sign ServiceAccount JWT tokens (`kube-apiserver` holds `sa.pub` to verify).
+   * Injects `--root-ca-file=/etc/kubernetes/pki/ca.crt` into every namespace as `kube-root-ca.crt`.
+
+6. **Security flag to know**
+   * `--use-service-account-credentials=true` → each controller gets its own least-privilege `ServiceAccount` instead of one monolithic identity.
+
+7. **Key controllers inside the binary**
+   * **Node:** marks nodes `NotReady` (~40s) and evicts Pods (default `5m` `pod-eviction-timeout`).
+   * **Deployment / ReplicaSet:** rolls out `ReplicaSet`s and maintains `spec.replicas`.
+   * **EndpointSlice / Endpoints:** maps `Service` selectors → Pod IPs for `kube-proxy`.
+   * **CSR Signing / SA Token:** signs node certs (`ca.key`) and JWT tokens (`sa.key`).
+   * **Job / CronJob / Namespace / GC:** batch runs and orphaned child cleanup.
+
+8. **Leader election (HA)**
+   * `--leader-elect=true` → only **one** active instance reconciles via the `Lease` object `kube-controller-manager` in `kube-system`.
+
+9. **Troubleshooting reflexes**
+   * Deployments/ReplicaSets not spawning Pods → check `curl -k https://127.0.0.1:10257/readyz`, check the `Lease`, check `crictl logs`.
+   * `kubeadm join` stuck on TLS bootstrapping → check `kubectl get csr` and `ca.key` mount.
+   * SA token errors → verify `sa.key` here matches `sa.pub` on `kube-apiserver`.
+
+10. **Self-healing manifest rule**
+    * Editing `/etc/kubernetes/manifests/kube-controller-manager.yaml` triggers `kubelet` to auto-recreate the pod in ~30–60s.
+
+### The Exam-Critical Nuggets (if you only remember 5 things)
+
+1. **Port `10257`** (HTTPS health/metrics on localhost)
+2. **Holds `ca.key` (signs CSRs) and `sa.key` (signs SA tokens)**
+3. **Every controller runs: Observe → Compare → Act through `kube-apiserver` only**
+4. **HA uses `--leader-elect=true` with a `Lease` in `kube-system`**
+5. **Node eviction timeout is `5m`; `NotReady` transition is `40s`**
+
+*That's the crux — everything below is detailed elaboration on these ten points.*
+
+---
+
 ## 1. Where `kube-controller-manager` Lives on `k8s-cp`
 
 In a `kubeadm`-bootstrapped cluster, `kube-controller-manager` runs as a **Static Pod** managed directly by the control-plane `kubelet`.

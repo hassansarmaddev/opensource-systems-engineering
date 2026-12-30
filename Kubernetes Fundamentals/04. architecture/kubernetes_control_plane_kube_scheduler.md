@@ -1,8 +1,66 @@
 # Kube-Scheduler Deep Dive: Architecture & Hands-On Lab
 
-The core of `kube-scheduler` is a two-stage decision-making process: first **Filter** (select feasible nodes), then **Score** (rank among feasible nodes), and finally **Bind** (write the decision back to the API Server). It is not a black box; it is an event-driven controller that communicates with the API Server through a `kubeconfig` file, and its behavior is governed by a pluggable **Scheduling Framework**.
+A filesystem-first technical reference and hands-on lab for **`kube-scheduler`**, covering where it lives, how it watches `kube-apiserver` via `scheduler.conf`, its two-stage **Filter → Score → Bind** pipeline, and live troubleshooting commands.
 
-Below, we proceed step by step—starting from the control plane static Pod manifests—to see how the scheduler is "assembled" and how it makes decisions.
+---
+
+## 0. Quick Summary & Exam Cheat Sheet
+
+### The One-Sentence Core
+
+`kube-scheduler` is a stateless, event-driven static pod that watches `kube-apiserver` for Pods with empty `spec.nodeName`, runs **Filter → Score → Bind**, and writes the chosen node back to `kube-apiserver` — it never starts containers and never touches `etcd`.
+
+### Pointers to Keep in Your Head
+
+1. **Where it lives**
+   * Static Pod manifest: `/etc/kubernetes/manifests/kube-scheduler.yaml`
+   * Kubeconfig: `/etc/kubernetes/scheduler.conf` (`CN=system:kube-scheduler`)
+   * Optional profile config: `/etc/kubernetes/scheduler-config.yaml` (`--config`)
+   * Runs with `hostNetwork: true`
+
+2. **Port to memorize**
+   * **`10259`** = HTTPS health/metrics endpoint (`--secure-port=10259`, `--bind-address=127.0.0.1`)
+
+3. **The golden rule**
+   * Only talks to `kube-apiserver` (`system:kube-scheduler` RBAC). Never touches `etcd` directly.
+   * **Does not start containers** — `kubelet` on the bound worker starts them.
+
+4. **The decision pipeline (memorize this order)**
+   * **Filter (hard constraint):** eliminates infeasible nodes (`NodeResourcesFit`, `TaintToleration`, `NodeAffinity`, `NodeUnschedulable`, `VolumeBinding`).
+   * **Score (soft preference):** ranks surviving nodes (`LeastAllocated`, `NodeResourcesBalancedAllocation`, `ImageLocality`).
+   * **Bind:** writes `spec.nodeName` via the Pod's `binding` subresource.
+
+5. **Requests vs Limits (classic exam trap!)**
+   * `kube-scheduler` **only** checks `resources.requests`, **never** `limits`:
+     $$\text{node.Allocatable} - \text{node.Requested} \ge \text{pod.Requests}$$
+
+6. **Taints & Tolerations effects**
+   * `NoSchedule` = **hard** Filter constraint (no toleration → rejected).
+   * `PreferNoSchedule` = **soft** Score preference (no toleration → lower score).
+   * `NoExecute` = evicts already-running Pods too.
+
+7. **Queues & retries**
+   * Unscheduled Pods enter `activeQ`. If no node fits, they go to `unschedulableQ` and retry with exponential backoff (`1s` → `10s`).
+
+8. **Leader election (HA)**
+   * `--leader-elect=true` → only **one** active scheduler via the `Lease` object `kube-scheduler` in `kube-system`.
+
+9. **Bypassing the scheduler**
+   * Setting `spec.nodeName: <node>` manually in a Pod manifest bypasses `kube-scheduler` completely (static pods and manual pinning work this way).
+
+10. **Troubleshooting reflexes**
+    * Pod stuck in `Pending` → `kubectl describe pod <name>` → read `FailedScheduling` events (`Insufficient cpu`, `untolerated taint`, `node(s) didn't match Pod's node affinity`).
+    * Check if scheduler is healthy: `curl -k https://127.0.0.1:10259/readyz` and `sudo crictl ps --name kube-scheduler`.
+
+### The Exam-Critical Nuggets (if you only remember 5 things)
+
+1. **Port `10259`** (HTTPS health/metrics on localhost)
+2. **Filter (hard) → Score (soft) → Bind (`spec.nodeName`)**
+3. **Scheduler ONLY checks `requests`, NOT `limits`**
+4. **`Pending` Pods = check `kubectl describe pod` Events for `FailedScheduling`**
+5. **Setting `spec.nodeName` manually bypasses `kube-scheduler` entirely**
+
+*That's the crux — everything below is detailed hands-on lab elaboration on these ten points.*
 
 ---
 
